@@ -1,0 +1,14 @@
+const fs=require('node:fs');
+const path=require('node:path');
+const base=path.join(__dirname,'src');
+let html=fs.readFileSync(path.join(base,'index.html'),'utf8');
+html=html.replace('<!-- STYLES -->',()=>'<style>\n'+['style.css','play.css','solver.css','equity.css','lab.css','chart.css'].map(name=>fs.readFileSync(path.join(base,name),'utf8')).join('\n')+'\n</style>');
+const worker=['poker.js','solver.js','solver-worker.js'].map(name=>fs.readFileSync(path.join(base,name),'utf8')).join('\n');
+const equityWorker=['poker.js','equity.js','equity-worker.js'].map(name=>fs.readFileSync(path.join(base,name),'utf8')).join('\n');
+const multiWorker=['poker.js','solver.js','multistreet.js','multistreet-worker.js'].map(name=>fs.readFileSync(path.join(base,name),'utf8')).join('\n');
+const multiplayerWorker=['poker.js','preflop.js','multiplayer.js','multiplayer-worker.js'].map(name=>fs.readFileSync(path.join(base,name),'utf8')).join('\n');
+const chartWorker=['preflop.js','preflop-equity.js','preflop-worker.js'].map(name=>fs.readFileSync(path.join(base,name),'utf8')).join('\n');
+html=html.replace('<!-- SCRIPTS -->',()=>'<script id="solver-worker-source" type="text/plain">\n'+worker+'\n</script>\n<script id="equity-worker-source" type="text/plain">\n'+equityWorker+'\n</script>\n<script id="multistreet-worker-source" type="text/plain">\n'+multiWorker+'\n</script>\n<script id="preflop-worker-source" type="text/plain">\n'+chartWorker+'\n</script>\n<script id="multiplayer-worker-source" type="text/plain">\n'+multiplayerWorker+'\n</script>\n'+['core.js','data.js','poker.js','solver.js','equity.js','equity-data.js','storage.js','solver-ui.js','play.js','equity-ui.js','multistreet.js','lab-ui.js','preflop.js','multiplayer.js','multi-chart-ui.js','chart-ui.js','app.js'].map(name=>'<script>\n'+fs.readFileSync(path.join(base,name),'utf8')+'\n</script>').join('\n'));
+const target=path.join(__dirname,'index.html');
+fs.writeFileSync(target,html,'utf8');
+console.log(JSON.stringify({file:target,bytes:Buffer.byteLength(html)}));

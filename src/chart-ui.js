@@ -1,0 +1,66 @@
+(function(root){
+  'use strict';
+  function create({getData,save,render,escape:e,showDialog}){
+    const F=root.RiverPreflop,colors={raise:'var(--chart-raise)',call:'var(--chart-call)',fold:'var(--chart-fold)'},labels={raise:'加注 / 全下',call:'平跟 / 过牌',fold:'弃牌'};
+    const scenes={bb_raise:'大盲 · 面对小盲开局加注',sb_first:'小盲 · 尚未行动',bb_limp:'大盲 · 对手平跟',sb_3bet:'小盲 · 面对再加注',bb_jam:'大盲 · 面对全下'};
+    let job=null,progress=null,error='',auto=true;
+    function db(){const st=getData().autoChart||(getData().autoChart={config:{players:2,stack:20,open:2.5,isolate:4,reraise:3},scene:'bb_raise',hand:'AKs',node:0,result:null});
+      // Previous charts were all heads-up; retain their results when naming that assumption.
+      if(st.config.players===undefined)st.config.players=2;
+      if(st.result&&st.result.config.players===undefined)st.result.config.players=2;
+      if(st.result&&st.result.assumptions?.players===undefined)st.result.assumptions={...st.result.assumptions,players:2};
+      return st;
+    }
+    const multi=root.RiverMultiChartUI.create({getData,getPlayers:()=>db().config.players,setPlayers:players=>{stop();db().config.players=players;save();render();},save,render,escape:e,showDialog});
+    const f=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'—',pct=n=>f(n*100)+'%';
+    function node(){const st=db();return st.result?.nodes.find(x=>x.id===st.node)||st.result?.nodes[0];}
+    function sceneNode(r,scene){
+      let n=r.nodes[0];const descend=(type,last=false)=>{const choices=n.actions.map((a,i)=>({a,i})).filter(x=>x.a.type===type),choice=last?choices.at(-1):choices[0];n=choice?r.nodes.find(x=>x.id===n.children[choice.i])||n:n;};
+      if(scene==='bb_limp')descend('call');
+      if(['bb_raise','sb_3bet','bb_jam'].includes(scene))descend('raise',scene==='bb_jam');
+      if(scene==='sb_3bet')descend('raise');return n.id;
+    }
+    function mix(n,row){const out={raise:0,call:0,fold:0};n.actions.forEach((a,i)=>out[a.type==='check'?'call':a.type]+=row.frequencies[i]);return out;}
+    function gradient(m){const a=m.raise*100,b=(m.raise+m.call)*100;return `linear-gradient(90deg,${colors.raise} 0% ${a}%,${colors.call} ${a}% ${b}%,${colors.fold} ${b}% 100%)`;}
+    function trail(n){const r=db().result;if(!r)return '';let cur=r.nodes[0];const parts=[`<button class="link-btn" data-chart-node="0">小盲开始</button>`];for(const a of n.path){const next=r.nodes.find(x=>x.id===cur.children[a]);if(!next)break;parts.push(`<span>→</span><button class="link-btn" data-chart-node="${next.id}">${cur.actor?'BB':'SB'} ${e(cur.actions[a].label)}</button>`);cur=next;}return parts.join('');}
+    function grid(){const st=db(),n=node();return `<div class="chart-grid" role="grid" aria-label="169 类翻前起手牌策略矩阵">${Array.from({length:13},(_,row)=>`<div role="row" class="chart-row">${F.classes.slice(row*13,row*13+13).map((hand,col)=>{const i=row*13+col,x=n?.rows[i],m=x?mix(n,x):null;return `<button role="gridcell" data-chart-hand="${hand}" tabindex="${hand===st.hand?0:-1}" aria-selected="${hand===st.hand}" class="chart-cell ${hand===st.hand?'selected':''} ${x&&!x.possible?'off-path':''}" ${m?`style="background:${gradient(m)}"`:''} aria-label="${hand}${m?`，加注 ${pct(m.raise)}，平跟或过牌 ${pct(m.call)}，弃牌 ${pct(m.fold)}${x.possible?'':'，此行动线几乎不到达'}`:'，等待计算'}"><span>${hand}</span></button>`;}).join('')}</div>`).join('')}</div>`;}
+    function detail(){const st=db(),n=node(),row=n?.rows[F.classes.indexOf(st.hand)];if(!row)return `<div class="chart-detail-empty"><span>${e(st.hand)}</span><h3>${job?'正在计算每一手牌的策略…':'选择条件，生成策略图。'}</h3><p>程序从双方完整的 1,326 个底牌组合开始。你不需要填写对手范围。</p></div>`;
+      const m=mix(n,row),best=Math.max(...row.ev.filter(Number.isFinite)),raise=m.raise,call=m.call,fold=m.fold;
+      return `<div class="chart-hand-head"><div><span class="eyebrow">${n.actor?'BB 大盲':'SB 小盲'} · 当前决策</span><h2>${e(row.hand)}</h2></div><span class="tag">${row.combos} 个具体组合</span></div><p class="chart-hand-desc">${row.hand.length===2?'口袋对子':row.hand.endsWith('s')?'两张底牌同花':'两张底牌不同花'} · ${row.possible?'这条行动线中的策略':'这条行动线几乎不到达；频率不宜当作推荐'}</p><div class="chart-probs">${Object.keys(labels).map(k=>`<div><span><i style="background:${colors[k]}"></i>${labels[k]}</span><strong>${pct(m[k])}</strong></div>`).join('')}</div><div class="chart-selected-bar" style="background:${gradient(m)}"></div><div class="chart-action-ev"><table><thead><tr><th>具体动作</th><th>频率</th><th>EV / bb</th></tr></thead><tbody>${n.actions.map((a,i)=>`<tr><th>${e(a.label)}</th><td>${pct(row.frequencies[i])}</td><td>${f(row.ev[i],3)}</td></tr>`).join('')}</tbody></table></div><p class="micro">EV 从这个决策起计。最高动作 EV 约 ${f(best,3)} bb；微小差异不应脱离模型误差解读。</p><div class="chart-read-note"><strong>怎么读这一格</strong><p>按当前模型，${f(raise*100)}% 的同类决策使用加注或全下，${f(call*100)}% 平跟或过牌，${f(fold*100)}% 弃牌。格子中的色块宽度就是这些频率，合计 100%。</p></div><div class="chart-responses"><h3>继续看这条行动线</h3>${n.actions.map((a,i)=>n.children[i]===null?'':`<button class="btn secondary" data-chart-node="${n.children[i]}">${e(a.label)}后，对手怎么打 →</button>`).join('')||'<p class="micro">这个节点没有后续翻前决策。跟注后按本模型直接发牌摊牌。</p>'}</div>`;
+    }
+    function metrics(){const r=db().result,n=node();if(!r)return '';const aggregate={frequencies:n.aggregate},m=mix(n,aggregate);return `<div class="chart-overall">${Object.keys(labels).map(k=>`<div><span>${labels[k]} · 整体</span><strong>${pct(m[k])}</strong></div>`).join('')}<div><span>模型均衡误差</span><strong>${f(r.accuracy.exploitability,4)} <small>bb</small></strong></div></div>`;}
+    function progressHtml(){return job?`<div class="solver-progress" role="status"><progress max="1500" value="${progress?.iterations||0}"></progress><p>${progress?`${progress.iterations} 次迭代 · 模型误差 ${f(progress.gap,4)} bb`:'从全部起手牌构建双方策略…'}</p></div>`:'';}
+    function html(){if(db().config.players!==2)return multi.html();const st=db(),n=node(),r=st.result;return `<div id="chart-root"><div class="page-head"><div><span class="eyebrow">PREFLOP ATLAS · 自动手牌图</span><h1>不用猜对手范围，先看这张图。</h1><p>确认桌人数、筹码和行动经过，点击任意一格，看加注、平跟和弃牌的比例。</p></div><span class="tag">2 人桌 · 翻前 · 169 类起手牌</span></div><div class="chart-model"><strong>当前是翻前简化模型</strong><span>双方从全部起手牌开始共同求解；被跟注后假设发完公共牌、不再下注。频率是该模型的计算结果，不能等同完整多街 GTO。无需手填范围。</span></div><section class="chart-setup panel"><div class="chart-fields"><label class="chart-table-field">桌人数（发牌时）<select id="chart-players" data-chart-setting="players" aria-describedby="chart-table-note" ${job?'disabled':''}><option value="2" selected>2 人桌 · 单挑</option><option value="6">6 人桌 · 多人计算</option><option value="9">9 人桌 · 多人计算</option></select></label><label>有效筹码<select data-chart-setting="stack" ${job?'disabled':''}>${[5,10,20,40,100].map(v=>`<option value="${v}" ${st.config.stack===v?'selected':''}>${v} bb</option>`).join('')}</select></label><label class="chart-scene-field">我要研究的场景<select id="chart-scene" data-chart-setting="scene">${st.scene==='path'?'<option value="path" selected disabled>沿当前行动线查看</option>':''}${Object.entries(scenes).map(([v,l])=>`<option value="${v}" ${st.scene===v?'selected':''}>${l}</option>`).join('')}</select></label><label>小盲开局加注<select data-chart-setting="open" ${job?'disabled':''}>${[2,2.5,3].map(v=>`<option value="${v}" ${st.config.open===v?'selected':''}>${v} bb</option>`).join('')}</select></label><button class="btn ${job?'secondary':'primary'}" data-chart="${job?'cancel':'run'}">${job?'取消计算':r?'重新生成':'生成策略图 →'}</button></div><p id="chart-table-note" class="chart-table-note">当前计算：2 人桌，只有小盲 SB 和大盲 BB。切换为 6 / 9 人桌后，可选择座位和此前行动，使用独立的多人抽样计算。</p><details class="chart-options"><summary>其他尺度与计算假设</summary><div class="chart-fields"><label>大盲对平跟的加注<select data-chart-setting="isolate" ${job?'disabled':''}>${[3,4,5].map(v=>`<option value="${v}" ${st.config.isolate===v?'selected':''}>${v} bb</option>`).join('')}</select></label><label>再加注倍数<select data-chart-setting="reraise" ${job?'disabled':''}>${[2.5,3,3.5].map(v=>`<option value="${v}" ${st.config.reraise===v?'selected':''}>${v} 倍</option>`).join('')}</select></label></div><p>小盲 0.5 bb、大盲 1 bb；无前注、无抽水。包含开局加注、一次再加注与有效全下。非全下跟注后也直接发牌摊牌，这是本版本的明确简化。双方最初按随机发牌分布，后续范围由之前动作的平均策略自动筛选。</p><p>摊牌权益表由本项目枚举合法底牌配对、对每对起手牌类型抽样 2,048 次公共牌计算；它有抽样误差。CFR+ 的均衡误差只针对这个收益表和动作树，不能衡量完整德扑误差。</p></details><p id="chart-error" class="import-error" role="alert">${e(error)}</p><div id="chart-progress">${progressHtml()}</div></section>${n?`<div class="chart-breadcrumb" aria-label="当前行动经过">${trail(n)}</div>`:''}<div class="chart-layout"><section class="panel chart-matrix-panel"><div class="section-head"><h2>${n?`${n.actor?'BB 大盲':'SB 小盲'} 的全部起手牌`:'169 手牌矩阵'}</h2><span class="micro">${r?`${r.iterations} 次迭代 · ${r.reachedTarget?'模型内达到目标':'模型内尚未达到目标'}`:'每一格，都来自计算'}</span></div><div class="chart-legend">${Object.keys(labels).map(k=>`<span><i style="background:${colors[k]}"></i>${labels[k]}</span>`).join('')}</div><div id="chart-grid-container">${grid()}</div><p class="chart-grid-help">对角线：对子 · 右上：同花 · 左下：不同花。点击看详情，也可用方向键切换。</p><div id="chart-metrics">${metrics()}</div></section><section id="chart-detail" class="panel chart-detail" aria-live="polite">${detail()}</section></div>${r?`<div class="chart-foot"><span>后台求解 ${f(r.elapsedMs/1000,1)} 秒 · 完整翻前类型覆盖 · 初始 1,326 对 1,326 个具体组合</span><button class="link-btn" data-chart="export">导出策略图数据 ↓</button></div>`:''}</div>`;}
+    function stop(){if(job){job.worker.terminate();URL.revokeObjectURL(job.url);job=null;}progress=null;}
+    function run(){stop();auto=false;const st=db();st.result=null;error='';
+      try{
+        F.validate(st.config);const source=document.getElementById('preflop-worker-source')?.textContent;if(!source)throw Error('自动策略计算文件不完整。');
+        const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));let worker;try{worker=new Worker(url);}catch(err){URL.revokeObjectURL(url);throw err;}job={worker,url};save();render();
+        const fail=message=>{error=message;stop();if(document.getElementById('chart-root'))render();};worker.onerror=()=>fail('计算未完成，请重新生成策略图。');worker.onmessage=event=>{if(job?.worker!==worker)return;const m=event.data;
+          if(m.type==='progress'){progress=m;const target=document.getElementById('chart-progress');if(target)target.innerHTML=progressHtml();}
+          if(m.type==='error')fail(m.message);
+          if(m.type==='result'){st.result=m.result;st.node=sceneNode(m.result,st.scene);stop();save();if(document.getElementById('chart-root'))render();}
+        };worker.postMessage({config:st.config});
+      }catch(err){stop();error=err.message;save();render();}
+    }
+    function select(hand,focus=false){if(!F.classes.includes(hand))return;db().hand=hand;save();document.getElementById('chart-grid-container').innerHTML=grid();document.getElementById('chart-detail').innerHTML=detail();if(focus)document.querySelector(`[data-chart-hand="${hand}"]`).focus({preventScroll:true});}
+    function handleClick(el){
+      if(multi.handleClick(el))return true;
+      if(el.dataset.chartHand){select(el.dataset.chartHand,true);return true;}
+      if(el.dataset.chartNode!==undefined){const id=Number(el.dataset.chartNode);if(db().result?.nodes.some(x=>x.id===id)){const st=db();st.node=id;st.scene=Object.keys(scenes).find(key=>sceneNode(st.result,key)===id)||'path';save();render();}return true;}
+      const a=el.dataset.chart;if(!a)return false;
+      if(a==='run')run();if(a==='cancel'){stop();auto=false;error='已取消，可重新生成。';render();}
+      if(a==='export'&&db().result){const json=JSON.stringify({app:'RIVER automatic preflop study',...db()},null,2),url=URL.createObjectURL(new Blob([json],{type:'application/json'}));showDialog(`<div class="dialog-head"><h2 id="lesson-title">导出自动手牌图</h2><button class="close-dialog" data-action="close" aria-label="关闭手牌图导出">×</button></div><div class="dialog-copy"><p>包含模型假设、全部节点和 169 类手牌的频率与 EV。</p><textarea id="export-json" class="import-text" readonly aria-label="策略图 JSON">${e(json)}</textarea></div><div class="dialog-actions"><button class="btn secondary" data-action="select-export">选择全部内容</button><a class="btn primary" href="${url}" download="river-preflop-chart.json">下载 JSON ↓</a></div>`);document.getElementById('lesson-dialog').addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});}
+      return true;
+    }
+    function handleInput(el){if(multi.handleInput(el))return;const key=el.dataset.chartSetting;if(!key)return;const st=db();
+      if(key==='players'){stop();st.config.players=Number(el.value);save();render();return;}
+      if(key==='scene'){st.scene=el.value;if(st.result)st.node=sceneNode(st.result,st.scene);save();render();return;}
+      stop();auto=false;st.config[key]=Number(el.value);if(st.scene==='path')st.scene='sb_first';st.result=null;error='设置已改变，重新生成后查看对应策略。';save();render();
+    }
+    function handleKey(event){if(multi.handleKey(event))return true;if(!event.target.dataset.chartHand)return false;const offsets={ArrowLeft:-1,ArrowRight:1,ArrowUp:-13,ArrowDown:13};if(!Object.hasOwn(offsets,event.key))return false;event.preventDefault();const i=F.classes.indexOf(db().hand);select(F.classes[(i+offsets[event.key]+169)%169],true);return true;}
+    function schedule(active){multi.schedule();if(db().config.players!==2)return;if(active&&auto&&!job&&!db().result)run();}
+    return {html,handleClick,handleInput,handleKey,schedule};
+  }
+  root.RiverChartUI={create};
+})(window);
